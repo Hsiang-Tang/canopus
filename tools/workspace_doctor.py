@@ -120,7 +120,12 @@ def discover_git_roots(root: Path, exclusions: set[str] | None = None) -> set[st
     return roots
 
 
-def audit(manifest_path: Path, *, include_inbox_age: bool = True) -> list[Finding]:
+def audit(
+    manifest_path: Path,
+    *,
+    include_inbox_age: bool = True,
+    now: float | None = None,
+) -> list[Finding]:
     findings: list[Finding] = []
     try:
         config = _toml.read_toml(manifest_path)
@@ -270,8 +275,9 @@ def audit(manifest_path: Path, *, include_inbox_age: bool = True) -> list[Findin
     inbox = root / "00_Inbox"
     max_age = int(config.get("inbox_max_age_days", 14)) * 86400
     if include_inbox_age and inbox.is_dir():
+        current = time.time() if now is None else now
         for path in inbox.rglob("*"):
-            if path.is_file() and time.time() - path.stat().st_mtime > max_age:
+            if path.is_file() and current - path.stat().st_mtime > max_age:
                 findings.append(Finding("WARN", "inbox", f"stale inbox file: {path.relative_to(root)}"))
     return findings
 

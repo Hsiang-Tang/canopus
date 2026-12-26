@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,8 +19,34 @@ class WorkspaceDoctorTests(unittest.TestCase):
         subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
 
     def test_checked_in_synthetic_manifest_is_clean(self) -> None:
-        findings = workspace_doctor.audit(ROOT / "examples" / "workspace.toml")
+        # File mtimes in a checkout reflect clone time, not content, so the
+        # fixture is audited without the inbox-age check; that check has its
+        # own deterministic test below.
+        findings = workspace_doctor.audit(
+            ROOT / "examples" / "workspace.toml", include_inbox_age=False
+        )
         self.assertEqual(findings, [])
+
+    def test_inbox_age_uses_injected_clock(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inbox = root / "00_Inbox"
+            inbox.mkdir()
+            note = inbox / "note.md"
+            note.write_text("synthetic\n", encoding="utf-8")
+            os.utime(note, (1_000_000, 1_000_000))
+            manifest = root / "workspace.toml"
+            manifest.write_text(
+                'version = 2\nroot = "."\ninbox_max_age_days = 14\n', encoding="utf-8"
+            )
+            day = 86400
+            fresh = workspace_doctor.audit(manifest, now=1_000_000 + 14 * day)
+            stale = workspace_doctor.audit(manifest, now=1_000_000 + 14 * day + 1)
+        self.assertEqual([f for f in fresh if f.check == "inbox"], [])
+        self.assertEqual(
+            [f.message for f in stale if f.check == "inbox"],
+            ["stale inbox file: 00_Inbox/note.md"],
+        )
 
     def test_large_pending_tree_is_an_error(self) -> None:
         finding = workspace_doctor.worktree_finding(
